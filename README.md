@@ -29,6 +29,21 @@ python app.py
 
 浏览器打开 http://127.0.0.1:7860
 
+### 局部改五官（img2img）
+
+仅改 seed **不能**做到「整体不变、只改局部」。正确流程：
+
+1. 先不勾选微调，生成一张底图
+2. 勾选 **「基于上一张微调」**，只改眉毛/眼睛等属性，保持 seed 不变
+3. 改动幅度建议 **0.25–0.35**（越小越像原图）
+
+命令行示例：
+
+```bash
+python cli.py "" --gender 女 --age 中年 --seed 111
+python cli.py "" --gender 女 --age 中年 --seed 111 --ref-image outputs/face_xxx_gen_seed111_0.png --strength 0.32
+```
+
 ## 项目结构
 
 ```

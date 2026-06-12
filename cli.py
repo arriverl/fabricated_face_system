@@ -8,11 +8,12 @@ import os
 import sys
 from pathlib import Path
 
-# 抑制 TensorFlow 冗余日志
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
 os.environ.setdefault("TF_ENABLE_ONEDNN_OPTS", "0")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from PIL import Image
 
 from src.config import load_config
 from src.generator import FaceGenerator, model_is_ready
@@ -28,6 +29,8 @@ def main() -> int:
     parser.add_argument("--gender", default="", help="性别：男/女")
     parser.add_argument("--age", default="", help="年龄：青年/中年/老年等")
     parser.add_argument("--face-shape", default="", dest="face_shape", help="脸型")
+    parser.add_argument("--ref-image", type=Path, default=None, help="参考图路径（img2img 局部微调）")
+    parser.add_argument("--strength", type=float, default=None, help="微调幅度 0.15–0.55")
     parser.add_argument("--config", type=Path, default=None, help="配置文件路径")
     args = parser.parse_args()
 
@@ -51,9 +54,17 @@ def main() -> int:
         age=args.age,
         face_shape=args.face_shape,
     )
-    result = gen.generate(attrs, seed=args.seed, num_images=args.num)
+    ref = Image.open(args.ref_image).convert("RGB") if args.ref_image else None
+    result = gen.generate(
+        attrs,
+        seed=args.seed,
+        num_images=args.num,
+        reference_image=ref,
+        strength=args.strength,
+    )
 
-    print(f"\n模型: {gen.loaded_model_id}")
+    print(f"\n模式: {result.mode}" + (f" strength={result.strength}" if result.strength else ""))
+    print(f"模型: {gen.loaded_model_id}")
     print(f"Prompt: {result.prompt}")
     print(f"Seed: {result.seed}")
     for p in result.saved_paths:

@@ -5,8 +5,11 @@ from typing import Optional
 
 from .config import PromptConfig
 
+ATTRIBUTE_CATEGORIES = (
+    "gender", "age", "face_shape", "skin", "hair",
+    "eyebrows", "eyes", "nose", "mouth",
+)
 
-# 结构化属性 → 英文片段（为后续局部微调预留接口）
 ATTRIBUTE_TEMPLATES: dict[str, dict[str, str]] = {
     "gender": {
         "男": "male",
@@ -69,10 +72,15 @@ ATTRIBUTE_TEMPLATES: dict[str, dict[str, str]] = {
     },
 }
 
+_CLOSEUP_TERMS = (
+    "脸部特写", "面部特写", "大特写", "极端特写", "五官特写",
+    "close-up", "close up", "closeup", "macro", "extreme close",
+)
+
 
 @dataclass
 class FaceAttributes:
-    """结构化人脸属性（Phase 2 微调将基于此）。"""
+    """结构化人脸属性。"""
 
     description: str = ""
     gender: str = ""
@@ -86,6 +94,9 @@ class FaceAttributes:
     skin: str = ""
     extra: list[str] = field(default_factory=list)
 
+    def as_dict(self) -> dict[str, str]:
+        return {k: getattr(self, k) for k in ATTRIBUTE_CATEGORIES + ("description",)}
+
     @classmethod
     def from_dict(cls, data: dict) -> "FaceAttributes":
         known = {f.name for f in cls.__dataclass_fields__.values()}
@@ -94,11 +105,19 @@ class FaceAttributes:
         return cls(**attrs, extra=extra if isinstance(extra, list) else [])
 
 
-# 易诱发局部裁切/特写的描述，自动剔除后由 framing 统一控制构图
-_CLOSEUP_TERMS = (
-    "脸部特写", "面部特写", "大特写", "极端特写", "五官特写",
-    "close-up", "close up", "closeup", "macro", "extreme close",
-)
+def diff_attributes(prev: dict[str, str], curr: FaceAttributes) -> set[str]:
+    """对比两次属性，返回发生变化的字段名。"""
+    changed: set[str] = set()
+    for key in ATTRIBUTE_CATEGORIES:
+        old = (prev.get(key) or "").strip()
+        new = (getattr(curr, key) or "").strip()
+        if new and old != new:
+            changed.add(key)
+    old_desc = (prev.get("description") or "").strip()
+    new_desc = (curr.description or "").strip()
+    if new_desc and old_desc != new_desc:
+        changed.add("description")
+    return changed
 
 
 def _sanitize_description(text: str) -> str:
@@ -116,38 +135,60 @@ def _lookup(category: str, value: str) -> str:
 
 
 class PromptBuilder:
-    """将中文/英文描述与结构化属性合成为 SD prompt。"""
+    """将属性合成为 SD prompt。"""
 
     def __init__(self, prompt_config: PromptConfig):
         self.config = prompt_config
 
-    def build(self, attrs: FaceAttributes) -> tuple[str, str]:
+    def _attribute_parts(
+        self, attrs: FaceAttributes, emphasize: Optional[set[str]] = None
+    ) -> list[str]:
         parts: list[str] = []
-
-        # 构图约束优先，降低只生成局部五官的概率
-        if self.config.framing:
-            parts.append(self.config.framing)
-        if self.config.quality_prefix:
-            parts.append(self.config.quality_prefix)
-
-        for category in (
-            "gender", "age", "face_shape", "skin", "hair",
-            "eyebrows", "eyes", "nose", "mouth",
-        ):
-            value = getattr(attrs, category, "")
-            translated = _lookup(category, value)
-            if translated:
+        for category in ATTRIBUTE_CATEGORIES:
+            translated = _lookup(category, getattr(attrs, category, ""))
+            if not translated:
+                continue
+            if emphasize and category in emphasize:
+                # 重复一次以加强 CLIP 权重（无需 compel）
+                parts.append(f"{translated}, {translated}")
+            else:
                 parts.append(translated)
+        return parts
 
+    def build(
+        self,
+        attrs: FaceAttributes,
+        *,
+        edit_mode: bool = False,
+        emphasize: Optional[set[str]] = None,
+    ) -> tuple[str, str]:
+        attr_parts = self._attribute_parts(attrs, emphasize)
         desc = _sanitize_description(attrs.description)
         if desc:
-            parts.append(desc)
+            if emphasize and "description" in emphasize:
+                attr_parts.insert(0, f"{desc}, {desc}")
+            else:
+                attr_parts.append(desc)
+        attr_parts.extend(attrs.extra)
 
-        parts.extend(attrs.extra)
+        if edit_mode:
+            # 微调：属性放最前，构图/质量靠后（原图已锁定构图）
+            parts = attr_parts[:]
+            if self.config.framing:
+                parts.append(self.config.framing)
+            if self.config.quality_prefix:
+                parts.append(self.config.quality_prefix)
+        else:
+            # 文生图：构图优先，避免半脸
+            parts = []
+            if self.config.framing:
+                parts.append(self.config.framing)
+            if self.config.quality_prefix:
+                parts.append(self.config.quality_prefix)
+            parts.extend(attr_parts)
 
         positive = ", ".join(p for p in parts if p)
-        negative = self.config.negative
-        return positive, negative
+        return positive, self.config.negative
 
     def build_from_text(self, text: str) -> tuple[str, str]:
         return self.build(FaceAttributes(description=text))

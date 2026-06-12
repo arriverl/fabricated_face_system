@@ -25,6 +25,12 @@ class GenerationConfig:
 
 
 @dataclass
+class EditConfig:
+    strength: float = 0.32
+    guidance_scale: float = 6.5
+
+
+@dataclass
 class PromptConfig:
     framing: str = ""
     quality_prefix: str = ""
@@ -47,6 +53,7 @@ class ServerConfig:
 class AppConfig:
     model: ModelConfig = field(default_factory=ModelConfig)
     generation: GenerationConfig = field(default_factory=GenerationConfig)
+    edit: EditConfig = field(default_factory=EditConfig)
     prompt: PromptConfig = field(default_factory=PromptConfig)
     output: OutputConfig = field(default_factory=OutputConfig)
     server: ServerConfig = field(default_factory=ServerConfig)
@@ -69,6 +76,7 @@ def load_config(config_path: Path | None = None) -> AppConfig:
     return AppConfig(
         model=ModelConfig(**{k: v for k, v in model_raw.items() if k in ModelConfig.__dataclass_fields__}),
         generation=GenerationConfig(**raw.get("generation", {})),
+        edit=EditConfig(**raw.get("edit", {})),
         prompt=PromptConfig(**raw.get("prompt", {})),
         output=OutputConfig(**raw.get("output", {})),
         server=ServerConfig(**raw.get("server", {})),

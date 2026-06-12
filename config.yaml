@@ -12,6 +12,11 @@ generation:
   guidance_scale: 7.0
   num_images: 1
 
+# 局部微调（img2img）：需以上一张图为参考，仅改 prompt 中的属性
+edit:
+  strength: 0.32
+  guidance_scale: 6.5
+
 prompt:
   # 构图放最前（CLIP 对前部 token 更敏感）；避免 face focus / close-up 等诱发裁切
   framing: "head and shoulders portrait, full face in frame, complete face visible from forehead to chin, centered face, symmetrical front view, looking at camera"

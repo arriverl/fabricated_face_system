@@ -4,10 +4,16 @@ import json
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Literal, Optional
 
 import torch
-from diffusers import AutoencoderKL, DPMSolverMultistepScheduler, StableDiffusionPipeline, UNet2DConditionModel
+from diffusers import (
+    AutoencoderKL,
+    DPMSolverMultistepScheduler,
+    StableDiffusionImg2ImgPipeline,
+    StableDiffusionPipeline,
+    UNet2DConditionModel,
+)
 from PIL import Image
 from transformers import CLIPTextModel, CLIPTokenizer
 
@@ -37,17 +43,20 @@ class GenerationResult:
     negative_prompt: str
     seed: int
     saved_paths: list[Path]
+    mode: Literal["txt2img", "img2img"] = "txt2img"
+    strength: Optional[float] = None
     metadata_path: Optional[Path] = None
 
 
 class FaceGenerator:
-    """文字描述 → 人脸图像（TediGAN 思想 + SD 1.5 复现）。"""
+    """文字描述 → 人脸；支持 img2img 局部微调。"""
 
     def __init__(self, config: AppConfig, on_progress: Optional[Callable[[str], None]] = None):
         self.config = config
         self.prompt_builder = PromptBuilder(config.prompt)
         self._on_progress = on_progress or (lambda msg: None)
         self._pipe: Optional[StableDiffusionPipeline] = None
+        self._img2img_pipe: Optional[StableDiffusionImg2ImgPipeline] = None
         self._loaded_from: Optional[str] = None
 
     def _log(self, msg: str) -> None:
@@ -60,6 +69,14 @@ class FaceGenerator:
 
     def _dtype(self) -> torch.dtype:
         return torch.float16 if self._device() == "cuda" else torch.float32
+
+    def _apply_offload(self, pipe) -> None:
+        if self._device() == "cuda":
+            pipe.enable_attention_slicing()
+            pipe.enable_vae_slicing()
+            pipe.enable_model_cpu_offload()
+        else:
+            pipe.to("cpu")
 
     def load(self) -> None:
         if self._pipe is not None:
@@ -109,20 +126,21 @@ class FaceGenerator:
             safety_checker=None,
             feature_extractor=None,
         )
-        # Karras 噪声调度，人像构图更稳定
         pipe.scheduler.config.use_karras_sigmas = True
-
-        if self._device() == "cuda":
-            pipe.enable_attention_slicing()
-            pipe.enable_vae_slicing()
-            pipe.enable_model_cpu_offload()
-            self._log("已启用 CPU offload（适配 8GB 显存）")
-        else:
-            pipe = pipe.to("cpu")
+        self._apply_offload(pipe)
 
         self._pipe = pipe
         self._loaded_from = str(model_dir)
         self._log("模型加载完成")
+
+    def _get_img2img(self) -> StableDiffusionImg2ImgPipeline:
+        self.load()
+        assert self._pipe is not None
+        if self._img2img_pipe is None:
+            self._log("初始化 img2img 管线...")
+            self._img2img_pipe = StableDiffusionImg2ImgPipeline(**self._pipe.components)
+            self._apply_offload(self._img2img_pipe)
+        return self._img2img_pipe
 
     @property
     def is_loaded(self) -> bool:
@@ -139,28 +157,54 @@ class FaceGenerator:
         seed: Optional[int] = None,
         num_images: Optional[int] = None,
         save: bool = True,
+        reference_image: Optional[Image.Image] = None,
+        strength: Optional[float] = None,
+        emphasize: Optional[set[str]] = None,
     ) -> GenerationResult:
         self.load()
         assert self._pipe is not None
 
-        positive, negative = self.prompt_builder.build(attrs)
+        edit_mode = reference_image is not None
+        positive, negative = self.prompt_builder.build(
+            attrs, edit_mode=edit_mode, emphasize=emphasize
+        )
         gen = self.config.generation
         n = num_images or gen.num_images
         seed = int(seed) if seed is not None else int(time.time() * 1000) % (2**31)
-
         generator = torch.Generator(device="cpu").manual_seed(seed)
 
-        self._log(f"生成中 ({gen.num_inference_steps} 步)...")
-        output = self._pipe(
-            prompt=positive,
-            negative_prompt=negative,
-            width=gen.width,
-            height=gen.height,
-            num_inference_steps=gen.num_inference_steps,
-            guidance_scale=gen.guidance_scale,
-            num_images_per_prompt=n,
-            generator=generator,
-        )
+        if edit_mode:
+            pipe = self._get_img2img()
+            s = strength if strength is not None else self.config.edit.strength
+            cfg = self.config.edit.guidance_scale
+            ref = reference_image.convert("RGB").resize((gen.width, gen.height), Image.Resampling.LANCZOS)
+            self._log(f"局部微调 img2img（strength={s:.2f}，强调: {emphasize or '全部属性'}）...")
+            output = pipe(
+                prompt=positive,
+                negative_prompt=negative,
+                image=ref,
+                strength=s,
+                num_inference_steps=gen.num_inference_steps,
+                guidance_scale=cfg,
+                num_images_per_prompt=n,
+                generator=generator,
+            )
+            mode: Literal["txt2img", "img2img"] = "img2img"
+            used_strength = s
+        else:
+            self._log(f"文生图 ({gen.num_inference_steps} 步)...")
+            output = self._pipe(
+                prompt=positive,
+                negative_prompt=negative,
+                width=gen.width,
+                height=gen.height,
+                num_inference_steps=gen.num_inference_steps,
+                guidance_scale=gen.guidance_scale,
+                num_images_per_prompt=n,
+                generator=generator,
+            )
+            mode = "txt2img"
+            used_strength = None
 
         images = list(output.images)
         saved_paths: list[Path] = []
@@ -169,8 +213,9 @@ class FaceGenerator:
         if save:
             out_dir = resolve_output_dir(self.config)
             ts = time.strftime("%Y%m%d_%H%M%S")
+            tag = f"edit{int(used_strength * 100)}" if edit_mode and used_strength else "gen"
             for i, img in enumerate(images):
-                path = out_dir / f"face_{ts}_seed{seed}_{i}.png"
+                path = out_dir / f"face_{ts}_{tag}_seed{seed}_{i}.png"
                 img.save(path)
                 saved_paths.append(path)
 
@@ -181,6 +226,9 @@ class FaceGenerator:
                         "prompt": positive,
                         "negative_prompt": negative,
                         "seed": seed,
+                        "mode": mode,
+                        "strength": used_strength,
+                        "emphasize": sorted(emphasize) if emphasize else [],
                         "model": self._loaded_from,
                         "attributes": attrs.__dict__,
                         "saved_paths": [str(p) for p in saved_paths],
@@ -197,6 +245,8 @@ class FaceGenerator:
             negative_prompt=negative,
             seed=seed,
             saved_paths=saved_paths,
+            mode=mode,
+            strength=used_strength,
             metadata_path=metadata_path,
         )
 
@@ -207,10 +257,14 @@ class FaceGenerator:
         seed: Optional[int] = None,
         num_images: int = 1,
         save: bool = True,
+        reference_image: Optional[Image.Image] = None,
+        strength: Optional[float] = None,
     ) -> GenerationResult:
         return self.generate(
             FaceAttributes(description=text),
             seed=seed,
             num_images=num_images,
             save=save,
+            reference_image=reference_image,
+            strength=strength,
         )
