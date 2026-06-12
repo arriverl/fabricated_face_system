@@ -4,16 +4,16 @@ import json
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 import torch
-from diffusers import StableDiffusionPipeline
+from diffusers import AutoencoderKL, DPMSolverMultistepScheduler, StableDiffusionPipeline, UNet2DConditionModel
 from PIL import Image
+from transformers import CLIPTextModel, CLIPTokenizer
 
 from .config import AppConfig, resolve_output_dir
 from .prompt_builder import FaceAttributes, PromptBuilder
 
-# 判断 diffusers 目录是否可用（避免对大目录 rglob）
 _REQUIRED_WEIGHTS = (
     "unet/diffusion_pytorch_model.safetensors",
     "vae/diffusion_pytorch_model.safetensors",
@@ -22,8 +22,7 @@ _REQUIRED_WEIGHTS = (
 
 
 def resolve_model_dir(config: AppConfig) -> Path:
-    path = config.root_dir / config.model.local_path
-    return path
+    return config.root_dir / config.model.local_path
 
 
 def model_is_ready(config: AppConfig) -> bool:
@@ -44,11 +43,15 @@ class GenerationResult:
 class FaceGenerator:
     """文字描述 → 人脸图像（TediGAN 思想 + SD 1.5 复现）。"""
 
-    def __init__(self, config: AppConfig):
+    def __init__(self, config: AppConfig, on_progress: Optional[Callable[[str], None]] = None):
         self.config = config
         self.prompt_builder = PromptBuilder(config.prompt)
+        self._on_progress = on_progress or (lambda msg: None)
         self._pipe: Optional[StableDiffusionPipeline] = None
         self._loaded_from: Optional[str] = None
+
+    def _log(self, msg: str) -> None:
+        self._on_progress(msg)
 
     def _device(self) -> str:
         if self.config.model.device == "cuda" and torch.cuda.is_available():
@@ -70,24 +73,56 @@ class FaceGenerator:
             )
 
         dtype = self._dtype()
-        pipe = StableDiffusionPipeline.from_pretrained(
-            str(model_dir),
-            torch_dtype=dtype,
-            safety_checker=None,
-            requires_safety_checker=False,
-            local_files_only=True,
+        local = {"local_files_only": True}
+        weight_kw = {**local, "use_safetensors": True, "low_cpu_mem_usage": True}
+
+        self._log("加载 tokenizer...")
+        tokenizer = CLIPTokenizer.from_pretrained(str(model_dir), subfolder="tokenizer", **local)
+
+        self._log("加载 text_encoder (~0.5GB)...")
+        text_encoder = CLIPTextModel.from_pretrained(
+            str(model_dir), subfolder="text_encoder", torch_dtype=dtype, **weight_kw
         )
+
+        self._log("加载 vae (~0.3GB)...")
+        vae = AutoencoderKL.from_pretrained(
+            str(model_dir), subfolder="vae", torch_dtype=dtype, **weight_kw
+        )
+
+        self._log("加载 unet (~3.4GB，首次较慢，请稍候)...")
+        unet = UNet2DConditionModel.from_pretrained(
+            str(model_dir), subfolder="unet", torch_dtype=dtype, **weight_kw
+        )
+
+        self._log("加载 scheduler...")
+        scheduler = DPMSolverMultistepScheduler.from_pretrained(
+            str(model_dir), subfolder="scheduler", **local
+        )
+
+        self._log("组装 pipeline...")
+        pipe = StableDiffusionPipeline(
+            vae=vae,
+            text_encoder=text_encoder,
+            tokenizer=tokenizer,
+            unet=unet,
+            scheduler=scheduler,
+            safety_checker=None,
+            feature_extractor=None,
+        )
+        # Karras 噪声调度，人像构图更稳定
+        pipe.scheduler.config.use_karras_sigmas = True
 
         if self._device() == "cuda":
             pipe.enable_attention_slicing()
             pipe.enable_vae_slicing()
-            # 8GB 显存：组件按需上 GPU
             pipe.enable_model_cpu_offload()
+            self._log("已启用 CPU offload（适配 8GB 显存）")
         else:
             pipe = pipe.to("cpu")
 
         self._pipe = pipe
         self._loaded_from = str(model_dir)
+        self._log("模型加载完成")
 
     @property
     def is_loaded(self) -> bool:
@@ -115,6 +150,7 @@ class FaceGenerator:
 
         generator = torch.Generator(device="cpu").manual_seed(seed)
 
+        self._log(f"生成中 ({gen.num_inference_steps} 步)...")
         output = self._pipe(
             prompt=positive,
             negative_prompt=negative,

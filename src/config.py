@@ -18,14 +18,15 @@ class ModelConfig:
 @dataclass
 class GenerationConfig:
     width: int = 512
-    height: int = 512
-    num_inference_steps: int = 25
-    guidance_scale: float = 7.5
+    height: int = 704
+    num_inference_steps: int = 28
+    guidance_scale: float = 7.0
     num_images: int = 1
 
 
 @dataclass
 class PromptConfig:
+    framing: str = ""
     quality_prefix: str = ""
     negative: str = ""
 

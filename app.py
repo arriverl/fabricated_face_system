@@ -65,7 +65,7 @@ def build_ui() -> gr.Blocks:
             with gr.Column():
                 description = gr.Textbox(
                     label="文字描述",
-                    placeholder="例如：戴眼镜的温和微笑女性，职业照风格",
+                    placeholder="例如：戴眼镜的温和微笑女性，头肩证件照风格（避免写「特写」）",
                     lines=3,
                 )
                 with gr.Accordion("结构化属性（可选）", open=False):

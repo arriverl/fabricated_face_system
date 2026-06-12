@@ -5,15 +5,18 @@ model:
   device: "cuda"
 
 generation:
+  # 竖版构图更适合完整头肩照，减少只出半张脸
   width: 512
-  height: 512
-  num_inference_steps: 25
-  guidance_scale: 7.5
+  height: 704
+  num_inference_steps: 28
+  guidance_scale: 7.0
   num_images: 1
 
 prompt:
-  quality_prefix: "portrait photo of a person, face focus, looking at camera, high quality, detailed face, sharp eyes, natural skin"
-  negative: "deformed, distorted, disfigured, bad anatomy, wrong anatomy, extra limb, missing limb, blurry, low quality, watermark, text, logo, cartoon, anime, painting, sketch, multiple faces, extra faces"
+  # 构图放最前（CLIP 对前部 token 更敏感）；避免 face focus / close-up 等诱发裁切
+  framing: "head and shoulders portrait, full face in frame, complete face visible from forehead to chin, centered face, symmetrical front view, looking at camera"
+  quality_prefix: "professional studio photo, 85mm lens, soft natural lighting, high quality, detailed skin texture, sharp eyes, natural proportions"
+  negative: "cropped face, cut off face, partial face, incomplete face, out of frame, extreme close-up, macro shot, zoomed in, missing forehead, missing chin, half face, only eyes, only mouth, face cut by border, deformed, distorted, bad anatomy, wrong anatomy, blurry, low quality, watermark, text, logo, cartoon, anime, painting, sketch, multiple faces, extra faces"
 
 output:
   dir: "outputs"

@@ -94,6 +94,20 @@ class FaceAttributes:
         return cls(**attrs, extra=extra if isinstance(extra, list) else [])
 
 
+# 易诱发局部裁切/特写的描述，自动剔除后由 framing 统一控制构图
+_CLOSEUP_TERMS = (
+    "脸部特写", "面部特写", "大特写", "极端特写", "五官特写",
+    "close-up", "close up", "closeup", "macro", "extreme close",
+)
+
+
+def _sanitize_description(text: str) -> str:
+    result = text
+    for term in _CLOSEUP_TERMS:
+        result = result.replace(term, "")
+    return " ".join(result.split())
+
+
 def _lookup(category: str, value: str) -> str:
     if not value:
         return ""
@@ -110,6 +124,9 @@ class PromptBuilder:
     def build(self, attrs: FaceAttributes) -> tuple[str, str]:
         parts: list[str] = []
 
+        # 构图约束优先，降低只生成局部五官的概率
+        if self.config.framing:
+            parts.append(self.config.framing)
         if self.config.quality_prefix:
             parts.append(self.config.quality_prefix)
 
@@ -122,8 +139,9 @@ class PromptBuilder:
             if translated:
                 parts.append(translated)
 
-        if attrs.description.strip():
-            parts.append(attrs.description.strip())
+        desc = _sanitize_description(attrs.description)
+        if desc:
+            parts.append(desc)
 
         parts.extend(attrs.extra)
 

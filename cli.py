@@ -4,13 +4,18 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
+
+# 抑制 TensorFlow 冗余日志
+os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
+os.environ.setdefault("TF_ENABLE_ONEDNN_OPTS", "0")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from src.config import load_config
-from src.generator import FaceGenerator
+from src.generator import FaceGenerator, model_is_ready
 from src.prompt_builder import FaceAttributes
 
 
@@ -19,6 +24,7 @@ def main() -> int:
     parser.add_argument("prompt", nargs="?", default="", help="文字描述（中文/英文）")
     parser.add_argument("--seed", type=int, default=None, help="随机种子")
     parser.add_argument("--num", type=int, default=1, help="生成数量")
+    parser.add_argument("--steps", type=int, default=None, help="推理步数（默认读 config）")
     parser.add_argument("--gender", default="", help="性别：男/女")
     parser.add_argument("--age", default="", help="年龄：青年/中年/老年等")
     parser.add_argument("--face-shape", default="", dest="face_shape", help="脸型")
@@ -30,9 +36,15 @@ def main() -> int:
         return 1
 
     config = load_config(args.config)
-    gen = FaceGenerator(config)
+    if not model_is_ready(config):
+        print("模型未就绪，请先运行: python scripts/download_model.py")
+        return 1
 
-    print("正在加载模型（首次运行需下载权重，请耐心等待）...")
+    if args.steps:
+        config.generation.num_inference_steps = args.steps
+
+    gen = FaceGenerator(config, on_progress=print)
+
     attrs = FaceAttributes(
         description=args.prompt,
         gender=args.gender,
