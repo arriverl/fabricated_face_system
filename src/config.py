@@ -27,7 +27,10 @@ class GenerationConfig:
 @dataclass
 class EditConfig:
     strength: float = 0.32
+    strength_global: float = 0.48
+    strength_local: float = 0.30
     guidance_scale: float = 6.5
+    guidance_global: float = 7.5
 
 
 @dataclass

@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from .config import PromptConfig
+from .edit_utils import GLOBAL_ATTRIBUTES
 
 ATTRIBUTE_CATEGORIES = (
     "gender", "age", "face_shape", "skin", "hair",
@@ -18,11 +19,11 @@ ATTRIBUTE_TEMPLATES: dict[str, dict[str, str]] = {
         "女性": "female",
     },
     "age": {
-        "儿童": "child",
-        "少年": "teenager",
-        "青年": "young adult",
-        "中年": "middle-aged",
-        "老年": "elderly",
+        "儿童": "child, young child face",
+        "少年": "teenager, adolescent face",
+        "青年": "young adult in twenties, youthful skin",
+        "中年": "middle-aged, fine lines, mature face, visible wrinkles",
+        "老年": "elderly over 70, deep wrinkles, aged skin, sagging cheeks, gray hair, old person",
     },
     "face_shape": {
         "圆脸": "round face",
@@ -140,20 +141,29 @@ class PromptBuilder:
     def __init__(self, prompt_config: PromptConfig):
         self.config = prompt_config
 
+    def _emphasize_text(self, text: str, *, global_attr: bool) -> str:
+        # 全局属性需更强文本权重才能压过原图
+        repeats = 3 if global_attr else 2
+        return ", ".join([text] * repeats)
+
     def _attribute_parts(
         self, attrs: FaceAttributes, emphasize: Optional[set[str]] = None
     ) -> list[str]:
-        parts: list[str] = []
+        emphasized: list[str] = []
+        normal: list[str] = []
         for category in ATTRIBUTE_CATEGORIES:
             translated = _lookup(category, getattr(attrs, category, ""))
             if not translated:
                 continue
             if emphasize and category in emphasize:
-                # 重复一次以加强 CLIP 权重（无需 compel）
-                parts.append(f"{translated}, {translated}")
+                emphasized.append(
+                    self._emphasize_text(
+                        translated, global_attr=category in GLOBAL_ATTRIBUTES
+                    )
+                )
             else:
-                parts.append(translated)
-        return parts
+                normal.append(translated)
+        return emphasized + normal
 
     def build(
         self,
@@ -188,7 +198,32 @@ class PromptBuilder:
             parts.extend(attr_parts)
 
         positive = ", ".join(p for p in parts if p)
-        return positive, self.config.negative
+        negative = self.config.negative
+        if edit_mode and emphasize:
+            negative = self._edit_negative(attrs, emphasize, negative)
+        return positive, negative
+
+    def _edit_negative(
+        self, attrs: FaceAttributes, emphasize: set[str], base_negative: str
+    ) -> str:
+        """微调时追加与目标属性相反的描述，抑制原图特征。"""
+        extra: list[str] = []
+        age = (attrs.age or "").strip()
+        if "age" in emphasize:
+            if age == "老年":
+                extra.extend(["young", "youthful", "smooth skin", "teenager", "child"])
+            elif age == "青年":
+                extra.extend(["elderly", "wrinkles", "old person", "aged skin"])
+            elif age == "儿童":
+                extra.extend(["adult", "elderly", "mature face"])
+        if "gender" in emphasize:
+            if attrs.gender in ("男", "男性"):
+                extra.append("female")
+            elif attrs.gender in ("女", "女性"):
+                extra.append("male")
+        if not extra:
+            return base_negative
+        return base_negative + ", " + ", ".join(extra)
 
     def build_from_text(self, text: str) -> tuple[str, str]:
         return self.build(FaceAttributes(description=text))

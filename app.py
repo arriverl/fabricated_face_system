@@ -87,9 +87,18 @@ def generate_face(
 
     mode_label = "局部微调 img2img" if result.mode == "img2img" else "文生图"
     emph_text = ", ".join(sorted(emphasize)) if emphasize else "—"
+    strength_hint = ""
+    if result.strength_note:
+        strength_hint = f"\n\n> {result.strength_note}"
+    if emphasize and "age" in emphasize:
+        strength_hint += (
+            "\n\n> 提示：年龄属于**全局变化**，img2img 效果有限。"
+            "若仍不像老人，请**取消微调**、直接文生图重生成。"
+        )
     info = (
         f"**模式**: {mode_label}"
         + (f"（strength={result.strength:.2f}）" if result.strength else "")
+        + strength_hint
         + f"\n\n**强调变更**: {emph_text}\n\n"
         f"**模型**: {gen.loaded_model_id}\n\n"
         f"**Prompt**: {result.prompt}\n\n"
@@ -109,7 +118,8 @@ def build_ui() -> gr.Blocks:
     with gr.Blocks(title="捏造人脸系统") as demo:
         gr.Markdown(
             f"# 捏造人脸系统\n文字描述 → 人脸图像 | {status}\n\n"
-            "**局部改五官**：先文生图出底图 → 勾选「基于上一张微调」→ 只改眉毛/眼睛等 → 再点生成。"
+            "**局部改五官**（眉眼口鼻）：先文生图 → 勾选微调 → 改动幅度 0.28–0.35。\n\n"
+            "**改年龄/性别/脸型**：属于全局变化，微调效果弱；建议直接文生图重生成，或微调时把幅度调到 **0.45+**。"
         )
 
         last_image = gr.State(None)
@@ -139,7 +149,7 @@ def build_ui() -> gr.Blocks:
                     )
                     edit_strength = gr.Slider(
                         0.15, 0.55, value=default_strength, step=0.01,
-                        label="改动幅度（越小越像原图，建议 0.25–0.35）",
+                        label="改动幅度（眉眼 0.28–0.35；年龄/脸型 0.45–0.52）",
                     )
                 with gr.Row():
                     seed = gr.Number(label="随机种子（-1=随机）", value=-1, precision=0)

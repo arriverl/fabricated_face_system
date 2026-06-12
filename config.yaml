@@ -15,7 +15,10 @@ generation:
 # 局部微调（img2img）：需以上一张图为参考，仅改 prompt 中的属性
 edit:
   strength: 0.32
+  strength_global: 0.48
+  strength_local: 0.30
   guidance_scale: 6.5
+  guidance_global: 7.5
 
 prompt:
   # 构图放最前（CLIP 对前部 token 更敏感）；避免 face focus / close-up 等诱发裁切
@@ -27,6 +30,6 @@ output:
   dir: "outputs"
 
 server:
-  host: "127.0.0.1"
+  host: "0.0.0.0"
   port: 7860
-  share: false
+  share: true

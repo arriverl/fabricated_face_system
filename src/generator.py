@@ -18,6 +18,7 @@ from PIL import Image
 from transformers import CLIPTextModel, CLIPTokenizer
 
 from .config import AppConfig, resolve_output_dir
+from .edit_utils import classify_edit, recommend_strength
 from .prompt_builder import FaceAttributes, PromptBuilder
 
 _REQUIRED_WEIGHTS = (
@@ -45,6 +46,7 @@ class GenerationResult:
     saved_paths: list[Path]
     mode: Literal["txt2img", "img2img"] = "txt2img"
     strength: Optional[float] = None
+    strength_note: str = ""
     metadata_path: Optional[Path] = None
 
 
@@ -173,25 +175,37 @@ class FaceGenerator:
         seed = int(seed) if seed is not None else int(time.time() * 1000) % (2**31)
         generator = torch.Generator(device="cpu").manual_seed(seed)
 
+        strength_note = ""
         if edit_mode:
             pipe = self._get_img2img()
-            s = strength if strength is not None else self.config.edit.strength
-            cfg = self.config.edit.guidance_scale
+            base_s = strength if strength is not None else self.config.edit.strength
+            if emphasize:
+                s, strength_note = recommend_strength(emphasize, base_s)
+            else:
+                s = base_s
+            is_global = bool(emphasize and classify_edit(emphasize) == "global")
+            cfg = self.config.edit.guidance_global if is_global else self.config.edit.guidance_scale
+            steps = max(gen.num_inference_steps, 35) if is_global else gen.num_inference_steps
             ref = reference_image.convert("RGB").resize((gen.width, gen.height), Image.Resampling.LANCZOS)
-            self._log(f"局部微调 img2img（strength={s:.2f}，强调: {emphasize or '全部属性'}）...")
+            self._log(
+                f"局部微调 img2img（strength={s:.2f}, steps={steps}, 强调: {emphasize or '全部'}）..."
+            )
+            if strength_note:
+                self._log(strength_note)
             output = pipe(
                 prompt=positive,
                 negative_prompt=negative,
                 image=ref,
                 strength=s,
-                num_inference_steps=gen.num_inference_steps,
+                num_inference_steps=steps,
                 guidance_scale=cfg,
                 num_images_per_prompt=n,
                 generator=generator,
             )
-            mode: Literal["txt2img", "img2img"] = "img2img"
+            mode = "img2img"
             used_strength = s
         else:
+            strength_note = ""
             self._log(f"文生图 ({gen.num_inference_steps} 步)...")
             output = self._pipe(
                 prompt=positive,
@@ -228,6 +242,7 @@ class FaceGenerator:
                         "seed": seed,
                         "mode": mode,
                         "strength": used_strength,
+                        "strength_note": strength_note,
                         "emphasize": sorted(emphasize) if emphasize else [],
                         "model": self._loaded_from,
                         "attributes": attrs.__dict__,
@@ -247,6 +262,7 @@ class FaceGenerator:
             saved_paths=saved_paths,
             mode=mode,
             strength=used_strength,
+            strength_note=strength_note,
             metadata_path=metadata_path,
         )
 
