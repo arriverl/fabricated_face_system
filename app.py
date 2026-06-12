@@ -9,6 +9,25 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import gradio as gr
+import gradio_client.utils as gradio_client_utils
+
+
+def _patch_gradio_client_json_schema() -> None:
+    """gradio_client 1.3.x: additionalProperties 为 bool 时会触发 TypeError。"""
+    if getattr(gradio_client_utils, "_bool_additional_properties_patch", False):
+        return
+    _orig = gradio_client_utils._json_schema_to_python_type
+
+    def _json_schema_to_python_type(schema, defs):
+        if isinstance(schema, bool):
+            return "Any"
+        return _orig(schema, defs)
+
+    gradio_client_utils._json_schema_to_python_type = _json_schema_to_python_type
+    gradio_client_utils._bool_additional_properties_patch = True
+
+
+_patch_gradio_client_json_schema()
 
 from src.config import load_config
 from src.generator import FaceGenerator, model_is_ready
@@ -65,7 +84,7 @@ def build_ui() -> gr.Blocks:
             with gr.Column():
                 description = gr.Textbox(
                     label="文字描述",
-                    placeholder="例如：戴眼镜的温和微笑女性，头肩证件照风格（避免写「特写」）",
+                    placeholder="例如：戴眼镜的温和微笑女性，职业照风格",
                     lines=3,
                 )
                 with gr.Accordion("结构化属性（可选）", open=False):
