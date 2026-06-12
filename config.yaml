@@ -1,0 +1,24 @@
+model:
+  local_path: "models/AI-ModelScope/stable-diffusion-v1-5"
+  modelscope_id: "AI-ModelScope/stable-diffusion-v1-5"
+  dtype: "float16"
+  device: "cuda"
+
+generation:
+  width: 512
+  height: 512
+  num_inference_steps: 25
+  guidance_scale: 7.5
+  num_images: 1
+
+prompt:
+  quality_prefix: "portrait photo of a person, face focus, looking at camera, high quality, detailed face, sharp eyes, natural skin"
+  negative: "deformed, distorted, disfigured, bad anatomy, wrong anatomy, extra limb, missing limb, blurry, low quality, watermark, text, logo, cartoon, anime, painting, sketch, multiple faces, extra faces"
+
+output:
+  dir: "outputs"
+
+server:
+  host: "127.0.0.1"
+  port: 7860
+  share: false

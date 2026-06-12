@@ -1,0 +1,17 @@
+# 本地下载的模型权重（ModelScope / HuggingFace，体积大）
+models/
+
+# 生成结果
+outputs/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# 环境与 IDE
+.env
+.idea/
+.vscode/
